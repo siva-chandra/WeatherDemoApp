@@ -55,12 +55,25 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 
     debounceTimeout.current = setTimeout(async () => {
       try {
-        const response = await fetch(`/api/geocoding?name=${encodeURIComponent(text.trim())}`);
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.error || "Failed to search cities");
+        let data: any = null;
+        const proxyRes = await fetch(`/api/geocoding?name=${encodeURIComponent(text.trim())}`).catch(() => null);
+        
+        if (proxyRes && proxyRes.ok) {
+          const contentType = proxyRes.headers.get("content-type") || "";
+          if (contentType.includes("application/json")) {
+            data = await proxyRes.json().catch(() => null);
+          }
         }
-        const data = await response.json();
+
+        // Direct Open-Meteo API fallback for static hosting deployments (e.g. Cloudflare Pages/Workers SPA)
+        if (!data || !data.results) {
+          const directUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(text.trim())}&count=10&language=en&format=json`;
+          const directRes = await fetch(directUrl);
+          if (!directRes.ok) {
+            throw new Error("Failed to search cities from Open-Meteo");
+          }
+          data = await directRes.json();
+        }
 
         if (data.results && Array.isArray(data.results) && data.results.length > 0) {
           setResults(data.results);

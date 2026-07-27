@@ -54,18 +54,32 @@ export default function App() {
       const tempUnit = currentPrefs.tempUnit;
       const windUnit = currentPrefs.windUnit;
 
-      const url = `/api/forecast?latitude=${city.latitude}&longitude=${city.longitude}&temperature_unit=${tempUnit}&wind_speed_unit=${windUnit}`;
-      const response = await fetch(url);
+      let raw: any = null;
+      const proxyUrl = `/api/forecast?latitude=${city.latitude}&longitude=${city.longitude}&temperature_unit=${tempUnit}&wind_speed_unit=${windUnit}`;
+      const proxyResponse = await fetch(proxyUrl).catch(() => null);
 
-      if (!response.ok) {
-        const errJson = await response.json().catch(() => ({}));
-        throw new Error(errJson.error || `Failed to load weather data (Status ${response.status})`);
+      if (proxyResponse && proxyResponse.ok) {
+        const contentType = proxyResponse.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+          raw = await proxyResponse.json().catch(() => null);
+        }
       }
 
-      const raw = await response.json();
+      // Direct Open-Meteo API fallback for static hosting deployments (e.g. Cloudflare Pages/Workers SPA)
+      if (!raw || (!raw.current_weather && !raw.current)) {
+        const tempUnitParam = tempUnit === "fahrenheit" ? "&temperature_unit=fahrenheit" : "";
+        const windUnitParam = windUnit === "mph" ? "&wind_speed_unit=mph" : windUnit === "ms" ? "&wind_speed_unit=ms" : "";
+        const directUrl = `https://api.open-meteo.com/v1/forecast?latitude=${city.latitude}&longitude=${city.longitude}&current_weather=true&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&daily=weathercode,weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,uv_index_max,precipitation_sum,rain_sum,showers_sum,snowfall_sum,precipitation_hours,precipitation_probability_max,wind_speed_10m_max&timezone=auto${tempUnitParam}${windUnitParam}`;
 
-      if (!raw.current_weather && !raw.current) {
-        throw new Error("Invalid weather data returned from forecast service");
+        const directRes = await fetch(directUrl);
+        if (!directRes.ok) {
+          throw new Error(`Failed to load weather data from Open-Meteo (Status ${directRes.status})`);
+        }
+        raw = await directRes.json();
+      }
+
+      if (!raw || (!raw.current_weather && !raw.current)) {
+        throw new Error("Invalid weather data format received from forecast service");
       }
 
       const curr = raw.current || raw.current_weather || {};
