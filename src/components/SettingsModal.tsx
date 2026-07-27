@@ -178,6 +178,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
 
+          {/* Section 3: Gemini AI Settings for Static Hostings */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-purple-400 uppercase tracking-wider">
+              <Sliders className="w-4 h-4" />
+              <span>Gemini AI Recommendations (Static Deployments)</span>
+            </div>
+
+            <div className="p-3.5 bg-slate-800/60 rounded-2xl border border-slate-700/60 space-y-2">
+              <div className="text-sm font-semibold text-white">Gemini API Key</div>
+              <div className="text-xs text-slate-400">
+                Required for static hosts like Cloudflare Pages/Workers if no backend server exists.
+              </div>
+              <input
+                type="password"
+                placeholder="AIzaSy..."
+                value={preferences.geminiApiKey || ""}
+                onChange={(e) =>
+                  onUpdatePreferences({ ...preferences, geminiApiKey: e.target.value.trim() })
+                }
+                className="w-full bg-slate-900 border border-slate-700 text-xs text-white rounded-xl px-3 py-2 focus:outline-none focus:border-purple-500 font-mono placeholder-slate-600"
+              />
+              <p className="text-[11px] text-slate-500">
+                Stored securely in your browser's local storage.
+              </p>
+            </div>
+          </div>
+
           {/* Section 3: Manage Favorite Locations */}
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 uppercase tracking-wider">

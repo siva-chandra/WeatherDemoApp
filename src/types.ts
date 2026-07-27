@@ -100,4 +100,5 @@ export interface UserPreferences {
   alertRainNotice: boolean;
   savedLocations: SavedLocation[];
   searchHistory: string[];
+  geminiApiKey?: string;
 }

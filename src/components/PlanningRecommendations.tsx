@@ -15,14 +15,20 @@ import {
   Glasses,
   CheckCircle2,
 } from "lucide-react";
-import { WeatherData, PlanningRecommendation, AIRecommendationResponse } from "../types";
+import { WeatherData, PlanningRecommendation, AIRecommendationResponse, UserPreferences } from "../types";
 import { generatePlanningRecommendations } from "../utils/weatherUtils";
 
 interface PlanningRecommendationsProps {
   weatherData: WeatherData;
+  preferences?: UserPreferences;
+  onOpenSettings?: () => void;
 }
 
-export const PlanningRecommendations: React.FC<PlanningRecommendationsProps> = ({ weatherData }) => {
+export const PlanningRecommendations: React.FC<PlanningRecommendationsProps> = ({
+  weatherData,
+  preferences,
+  onOpenSettings,
+}) => {
   const [recommendations, setRecommendations] = useState<PlanningRecommendation[]>([]);
   const [aiData, setAiData] = useState<AIRecommendationResponse | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
@@ -37,36 +43,108 @@ export const PlanningRecommendations: React.FC<PlanningRecommendationsProps> = (
     setAiError(null);
   }, [weatherData]);
 
-  // Fetch AI powered recommendations from server API
+  // Fetch AI powered recommendations from server API or client-side direct Gemini API
   const handleFetchAiRecommendations = async () => {
     setIsAiLoading(true);
     setAiError(null);
 
     try {
-      const response = await fetch("/api/ai-recommendations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cityName: weatherData.city.name,
-          currentWeather: weatherData.current,
-          dailyForecast: weatherData.daily,
-          tempUnit: weatherData.units.temperature === "fahrenheit" ? "F" : "C",
-        }),
-      });
+      // 1. Try server-side API proxy first (works in container / Cloud Run deployment)
+      let serverSuccess = false;
+      try {
+        const response = await fetch("/api/ai-recommendations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cityName: weatherData.city.name,
+            currentWeather: weatherData.current,
+            dailyForecast: weatherData.daily,
+            tempUnit: weatherData.units.temperature === "fahrenheit" ? "F" : "C",
+          }),
+        });
 
-      if (!response.ok) {
-        throw new Error("Failed to generate AI recommendations");
+        if (response.ok) {
+          const contentType = response.headers.get("content-type") || "";
+          if (contentType.includes("application/json")) {
+            const data = await response.json();
+            if (data.available && data.recommendations) {
+              setAiData(data.recommendations);
+              setUseAiMode(true);
+              serverSuccess = true;
+            } else if (data.message) {
+              setAiError(data.message);
+              return;
+            }
+          }
+        }
+      } catch {
+        // Server route unavailable or static host
       }
 
-      const data = await response.json();
-      if (data.available && data.recommendations) {
-        setAiData(data.recommendations);
-        setUseAiMode(true);
-      } else {
-        setAiError(data.message || "AI service currently operating in rule-based fallback mode.");
+      if (serverSuccess) return;
+
+      // 2. Client-side direct call fallback for static deployments (Cloudflare Workers/Pages)
+      const apiKey = preferences?.geminiApiKey || (import.meta.env.VITE_GEMINI_API_KEY as string | undefined);
+
+      if (!apiKey) {
+        setAiError(
+          "Static Cloudflare host detected without server backend. Please enter your Gemini API Key in Settings (⚙️) to generate live AI recommendations, or enjoy the rule-based recommendations below."
+        );
+        return;
       }
+
+      const promptText = `
+You are an expert meteorological personal advisor.
+Analyze the following weather forecast for ${weatherData.city.name}:
+- Current Temp: ${weatherData.current.temperature}°${weatherData.units.temperature === "fahrenheit" ? "F" : "C"}
+- Weather Code: ${weatherData.current.weatherCode}
+- Wind Speed: ${weatherData.current.windSpeed} ${weatherData.units.windSpeed}
+- Humidity: ${weatherData.current.humidity || 'N/A'}%
+- UV Index: ${weatherData.current.uvIndex || 'N/A'}
+
+7-Day Outlook Summary:
+${(weatherData.daily || [])
+  .slice(0, 5)
+  .map(
+    (d) =>
+      `- Date ${d.date}: High ${d.tempMax}°, Low ${d.tempMin}°, Rain prob: ${d.precipProb ?? 0}%`
+  )
+  .join("\n")}
+
+Respond ONLY with a raw JSON object containing these keys:
+{
+  "summary": "1 sentence executive summary overview",
+  "clothing": "Specific outfit recommendations",
+  "activities": "Best indoor/outdoor activities",
+  "travelTip": "Commute or travel advice",
+  "healthAlert": "UV, hydration, or weather caution if needed"
+}
+`;
+
+      const directRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptText }] }],
+          }),
+        }
+      );
+
+      if (!directRes.ok) {
+        throw new Error(`Gemini API key returned status ${directRes.status}`);
+      }
+
+      const directData = await directRes.json();
+      const rawResponseText = directData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const cleanedJsonText = rawResponseText.replace(/```json/g, "").replace(/```/g, "").trim();
+
+      const parsedRecommendations = JSON.parse(cleanedJsonText);
+      setAiData(parsedRecommendations);
+      setUseAiMode(true);
     } catch (err: any) {
-      setAiError(err.message || "Unable to reach Gemini AI service.");
+      setAiError(err.message || "Unable to generate Gemini AI recommendations.");
     } finally {
       setIsAiLoading(false);
     }
@@ -141,9 +219,19 @@ export const PlanningRecommendations: React.FC<PlanningRecommendationsProps> = (
 
       {/* AI Error Notification Banner */}
       {aiError && (
-        <div className="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>{aiError}</span>
+        <div className="mb-4 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 max-w-xl">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>{aiError}</span>
+          </div>
+          {onOpenSettings && (
+            <button
+              onClick={onOpenSettings}
+              className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-bold rounded-xl border border-amber-500/40 transition-all cursor-pointer text-xs shrink-0"
+            >
+              Open Settings ⚙️
+            </button>
+          )}
         </div>
       )}
 

@@ -344,7 +344,11 @@ export default function App() {
             />
 
             {/* Smart Planning Recommendations & AI Attire Intelligence */}
-            <PlanningRecommendations weatherData={weatherData} />
+            <PlanningRecommendations
+              weatherData={weatherData}
+              preferences={preferences}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+            />
 
             {/* 7-Day Forecast */}
             <Forecast7Day
